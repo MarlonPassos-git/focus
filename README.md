@@ -3,6 +3,18 @@
 Focus is a Linux website blocker with profiles, weekly schedules, a Ratatui TUI,
 Chromium managed policies, and systemd timer integration.
 
+## Acknowledgements and Project Lineage
+
+Focus began from [ChetanXpro/focus](https://github.com/ChetanXpro/focus). Thank
+you to ChetanXpro and the original contributors for creating the project and
+providing the foundation for this work.
+
+This fork is maintained by
+[MarlonPassos-git](https://github.com/MarlonPassos-git) as an independent
+continuation. It keeps the original idea alive while evolving the application
+with scheduled profiles, a terminal interface, safer hosts-file management,
+systemd automation, and Chromium policy integration.
+
 It keeps system and browser blocking synchronized. The hosts backend edits only
 a managed block inside the hosts file:
 
