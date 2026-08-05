@@ -1,113 +1,34 @@
-# Focus
+# focus-tui
 
-Focus is a Linux website blocker with profiles, weekly schedules, a Ratatui TUI,
-Chromium managed policies, and systemd timer integration.
-
-## Acknowledgements and Project Lineage
-
-Focus began from [ChetanXpro/focus](https://github.com/ChetanXpro/focus). Thank
-you to ChetanXpro and the original contributors for creating the project and
-providing the foundation for this work.
-
-This fork is maintained by
-[MarlonPassos-git](https://github.com/MarlonPassos-git) as an independent
-continuation. It keeps the original idea alive while evolving the application
-with scheduled profiles, a terminal interface, safer hosts-file management,
-systemd automation, and Chromium policy integration.
-
-It keeps system and browser blocking synchronized. The hosts backend edits only
-a managed block inside the hosts file:
-
-```text
-# BEGIN FOCUS MANAGED BLOCK
-0.0.0.0 youtube.com
-::1 youtube.com
-# END FOCUS MANAGED BLOCK
-```
-
-Everything outside that block is preserved.
-
-The Chromium backend owns one JSON file containing the same active domains:
-
-```json
-{
-  "URLBlocklist": [
-    "reddit.com",
-    "youtube.com"
-  ]
-}
-```
+Primary Focus package. Rust binary owns profiles, schedules, terminal UI,
+`/etc/hosts` enforcement, Chromium managed state, and systemd synchronization.
 
 ## Features
 
 - Profiles such as `work`, `study`, or `deep-work`
-- Domains per profile
-- Weekly schedules per profile
-- Timezone-aware schedule checks, defaulting to `America/Sao_Paulo`
-- Idempotent `focus sync` across hosts and Chromium `URLBlocklist`
-- Ratatui TUI for profile/domain/schedule management
-- `systemd` timer units for automatic reconciliation
-- Manual session mode compatible with the old `focus --time 1h --task work`
-
-## Build
-
-```bash
-cargo build --release
-```
-
-Install the binary somewhere in `PATH`:
-
-```bash
-sudo install -Dm755 target/release/focus /usr/local/bin/focus
-```
-
-## Quick Start
-
-Create the system config:
-
-```bash
-sudo focus init
-```
-
-Open the TUI:
-
-```bash
-sudo focus tui
-```
-
-Install automatic sync:
-
-```bash
-sudo focus systemd install
-```
-
-The timer runs `focus sync` every minute. The app decides whether anything
-should be blocked from the profile schedules in `/etc/focus/config.toml`.
+- Domains and weekly schedules per profile
+- Timezone-aware checks, defaulting to `America/Sao_Paulo`
+- Ratatui management interface
+- Idempotent hosts and Chromium policy writes
+- One-minute systemd reconciliation
+- Manual timed sessions
+- Interactive multi-domain Breaks for scheduled blocking
+- Release-time metadata for the companion Chrome extension
 
 ## Config
 
-Default path:
-
-```text
-/etc/focus/config.toml
-```
-
-Example:
+Default path: `/etc/focus/config.toml`.
 
 ```toml
 timezone = "America/Sao_Paulo"
 hosts_path = "/etc/hosts"
 chromium_policy_path = "/etc/chromium/policies/managed/focus.json"
+break_duration_ms = 300000
 
 [profiles.work]
 enabled = true
 description = "Workday focus block"
-domains = [
-    "youtube.com",
-    "reddit.com",
-    "x.com",
-    "instagram.com",
-]
+domains = ["youtube.com", "reddit.com", "x.com", "instagram.com"]
 
 [[profiles.work.schedules]]
 days = ["Mon", "Tue", "Wed", "Thu", "Fri"]
@@ -120,31 +41,46 @@ start = "13:00"
 end = "18:00"
 ```
 
-`chromium_policy_path` is configurable for distribution-specific locations.
-Google Chrome installations commonly use
-`/etc/opt/chrome/policies/managed/focus.json` instead. Existing Focus configs
-without this setting use the Chromium default automatically.
+Google Chrome commonly reads managed policy from
+`/etc/opt/chrome/policies/managed/focus.json`. Chromium commonly reads
+`/etc/chromium/policies/managed/focus.json`.
 
-## Chromium Policy
+## Blocking backends
 
-Every `focus sync`, manual session, and reset writes the active domain set to
-both `/etc/hosts` and the configured Chromium policy. Domains added to an active
-profile appear in both targets on the next sync.
-
-Chromium supports dynamic `URLBlocklist` policy refresh, so new navigations are
-blocked without depending on a fresh DNS connection. Open `chrome://policy` and
-reload policies to inspect the effective list immediately.
-
-The Focus-owned JSON must be the only managed file that defines
-`URLBlocklist`; defining the same policy in multiple files has undefined
-precedence.
-
-Day ranges are accepted by CLI/TUI input:
+Focus preserves every user-owned hosts entry and replaces only its marked
+block:
 
 ```text
-Mon..Fri 09:00 12:00
-Mon..Fri 13:00 18:00
+# BEGIN FOCUS MANAGED BLOCK
+0.0.0.0 youtube.com
+::1 youtube.com
+# END FOCUS MANAGED BLOCK
 ```
+
+Managed browser policy contains extension state instead of a native URL
+blocklist:
+
+```json
+{
+  "URLBlocklist": [],
+  "3rdparty": {
+    "extensions": {
+      "bakopikenojlbifnfhhobibnhgjfplme": {
+        "blockedReasons": [
+          {
+            "domain": "youtube.com",
+            "profileNames": ["work"],
+            "blockedUntil": "2026-07-17T21:00:00Z"
+          }
+        ]
+      }
+    }
+  }
+}
+```
+
+`/etc/hosts` remains the enforcement fallback. The companion extension reads
+managed state and redirects top-level navigation before network resolution.
 
 ## CLI
 
@@ -152,8 +88,18 @@ Mon..Fri 13:00 18:00
 focus status
 sudo focus sync
 sudo focus reset
+sudo focus break
 sudo focus session --profile work --time 45m
 ```
+
+`focus break` requires root and an active `focus-sync.timer`. It lists Domains
+targeted by active Schedules, including Domains already in a Break. Use arrows
+or `j/k` to move, `space` to select multiple Domains, `enter` to start, and
+`esc` to cancel. A repeated selection restarts that Domain's configured Break
+duration. Breaks do not affect manual `focus session` blocks.
+
+Valid `break_duration_ms` values range from `1` through `3600000`. Existing
+configs without the setting keep the five-minute default.
 
 Profiles:
 
@@ -190,19 +136,11 @@ sudo focus systemd install
 sudo focus systemd uninstall
 ```
 
-Use `--config` to test without touching the real system:
-
-```bash
-focus --config /tmp/focus/config.toml status
-```
-
 ## TUI
 
 ```bash
 sudo focus tui
 ```
-
-Keys:
 
 ```text
 1/2/3/4  switch views
@@ -216,27 +154,17 @@ r        reload config
 q        quit
 ```
 
-Schedule input in the TUI uses:
-
-```text
-<days> <start> <end>
-```
-
-Example:
-
-```text
-Mon..Fri 09:00 12:00
-```
+Schedule input shape: `<days> <start> <end>`, for example
+`Mon..Fri 09:00 12:00`.
 
 ## Development
 
-Run all checks:
+From repository root:
 
 ```bash
-cargo fmt
-cargo clippy -- -D warnings
-cargo test
+cargo fmt --all
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
 ```
 
-Tests live under `src/__tests__/*.{unit,integration}.spec.rs` and use temporary
-files for hosts and Chromium policy sync coverage.
+Rust tests live under `src/__tests__/*.{unit,integration}.spec.rs`.
