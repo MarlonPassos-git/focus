@@ -1,1 +1,6 @@
 /target
+/focus-chrome-extension.zip
+/.artifacts
+/packages/focus-chrome-extension/node_modules
+/packages/focus-chrome-extension/.wxt
+/packages/focus-chrome-extension/dist
