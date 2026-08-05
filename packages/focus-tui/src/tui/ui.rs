@@ -2,7 +2,7 @@ use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, List, ListItem, Paragraph, Wrap},
+    widgets::{Block, Borders, List, ListItem, ListState, Paragraph, Wrap},
     Frame,
 };
 
@@ -87,55 +87,53 @@ fn render_profiles(frame: &mut Frame, app: &FocusApp, area: Rect) {
     let items = app
         .profile_names()
         .into_iter()
-        .enumerate()
-        .map(|(index, name)| {
-            let marker = if index == app.profile_cursor {
-                "> "
-            } else {
-                "  "
-            };
+        .map(|name| {
             let profile = app
                 .config
                 .profile(&name)
                 .expect("profile listed by key exists");
-            ListItem::new(format!("{marker}{name}  enabled={}", profile.enabled))
-        });
-    frame.render_widget(
-        List::new(items).block(Block::default().borders(Borders::ALL).title("Profiles")),
+            format!("{name}  enabled={}", profile.enabled)
+        })
+        .collect();
+    render_cursor_list(
+        frame,
+        "Profiles".to_string(),
+        items,
+        app.profile_cursor,
         area,
     );
 }
 
 fn render_domains(frame: &mut Frame, app: &FocusApp, area: Rect) {
     let title = selected_title("Domains", app);
-    let items = app
-        .selected_domains()
-        .into_iter()
-        .enumerate()
-        .map(|(index, domain)| {
-            let marker = if index == app.item_cursor { "> " } else { "  " };
-            ListItem::new(format!("{marker}{domain}"))
-        });
-    frame.render_widget(
-        List::new(items).block(Block::default().borders(Borders::ALL).title(title)),
-        area,
-    );
+    render_cursor_list(frame, title, app.selected_domains(), app.item_cursor, area);
 }
 
 fn render_schedules(frame: &mut Frame, app: &FocusApp, area: Rect) {
     let title = selected_title("Schedules", app);
-    let items = app
-        .selected_schedules()
-        .into_iter()
-        .enumerate()
-        .map(|(index, schedule)| {
-            let marker = if index == app.item_cursor { "> " } else { "  " };
-            ListItem::new(format!("{marker}{schedule}"))
-        });
-    frame.render_widget(
-        List::new(items).block(Block::default().borders(Borders::ALL).title(title)),
+    render_cursor_list(
+        frame,
+        title,
+        app.selected_schedules(),
+        app.item_cursor,
         area,
     );
+}
+
+fn render_cursor_list(
+    frame: &mut Frame,
+    title: String,
+    labels: Vec<String>,
+    cursor: usize,
+    area: Rect,
+) {
+    let selected = (!labels.is_empty()).then_some(cursor.min(labels.len() - 1));
+    let items = labels.into_iter().map(ListItem::new);
+    let list = List::new(items)
+        .block(Block::default().borders(Borders::ALL).title(title))
+        .highlight_symbol("> ");
+    let mut state = ListState::default().with_selected(selected);
+    frame.render_stateful_widget(list, area, &mut state);
 }
 
 fn render_footer(frame: &mut Frame, app: &FocusApp, area: Rect) {
