@@ -4,6 +4,7 @@ use chrono::TimeZone;
 use tempfile::tempdir;
 
 use crate::{
+    break_store::BreakStore,
     config,
     hosts::{BEGIN_MARKER, END_MARKER},
     model::{FocusConfig, Profile, Schedule},
@@ -40,13 +41,13 @@ fn sync_releases_reddit_at_brasilia_end_boundary() {
     )
     .unwrap();
     let before_end = brasilia_time(2026, 7, 6, 17, 59);
-    sync::sync_at(&config_path, before_end).unwrap();
+    sync_fixture_at(&config_path, before_end);
     assert!(fs::read_to_string(&hosts_path)
         .unwrap()
         .contains("reddit.com"));
 
     let at_end = brasilia_time(2026, 7, 6, 18, 0);
-    let report = sync::sync_at(&config_path, at_end).unwrap();
+    let report = sync_fixture_at(&config_path, at_end);
     let hosts = fs::read_to_string(&hosts_path).unwrap();
     let policy = fs::read_to_string(&policy_path).unwrap();
 
@@ -54,7 +55,7 @@ fn sync_releases_reddit_at_brasilia_end_boundary() {
     assert!(!hosts.contains("reddit.com"));
     assert!(!hosts.contains(BEGIN_MARKER));
     assert!(!hosts.contains(END_MARKER));
-    assert_eq!(policy, "{\n  \"URLBlocklist\": []\n}\n");
+    assert_empty_extension_policy(&policy);
 }
 
 #[test]
@@ -70,7 +71,7 @@ fn sync_adds_new_active_domain_to_hosts_and_chromium_policy() {
         .add_domain("work", "https://LinkedIn.com/jobs")
         .unwrap();
     config::save_config(&config_path, &config).unwrap();
-    sync::sync_at(&config_path, brasilia_time(2026, 7, 6, 15, 0)).unwrap();
+    sync_fixture_at(&config_path, brasilia_time(2026, 7, 6, 15, 0));
 
     assert!(fs::read_to_string(&hosts_path)
         .unwrap()
@@ -93,15 +94,37 @@ fn reset_clears_hosts_and_chromium_policy_together() {
     )
     .unwrap();
 
-    sync::sync_at(&config_path, brasilia_time(2026, 7, 6, 15, 0)).unwrap();
+    sync_fixture_at(&config_path, brasilia_time(2026, 7, 6, 15, 0));
     sync::reset(&config_path).unwrap();
 
     assert!(!fs::read_to_string(&hosts_path)
         .unwrap()
         .contains("reddit.com"));
+    assert_empty_extension_policy(&fs::read_to_string(&policy_path).unwrap());
+}
+
+#[test]
+fn manual_session_writes_release_time_to_extension_policy() {
+    let dir = tempdir().unwrap();
+    let hosts_path = dir.path().join("hosts");
+    let policy_path = dir.path().join("focus.json");
+    let config_path = dir.path().join("config.toml");
+    fs::write(&hosts_path, "127.0.0.1 localhost\n").unwrap();
+    config::save_config(
+        &config_path,
+        &reddit_until_six_config(&hosts_path, &policy_path),
+    )
+    .unwrap();
+    let blocked_until = brasilia_time(2026, 7, 6, 18, 0);
+
+    sync::start_profile_session(&config_path, "work", blocked_until).unwrap();
+
+    let policy: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&policy_path).unwrap()).unwrap();
+    let settings = &policy["3rdparty"]["extensions"][crate::chromium::FOCUS_EXTENSION_ID];
     assert_eq!(
-        fs::read_to_string(&policy_path).unwrap(),
-        "{\n  \"URLBlocklist\": []\n}\n"
+        settings["blockedReasons"][0]["blockedUntil"],
+        "2026-07-06T21:00:00Z"
     );
 }
 
@@ -141,4 +164,20 @@ fn brasilia_time(
         .with_ymd_and_hms(year, month, day, hour, minute, 0)
         .unwrap()
         .with_timezone(&chrono::Utc)
+}
+
+fn assert_empty_extension_policy(policy: &str) {
+    let policy: serde_json::Value = serde_json::from_str(policy).unwrap();
+    let settings = &policy["3rdparty"]["extensions"][crate::chromium::FOCUS_EXTENSION_ID];
+    assert_eq!(policy["URLBlocklist"], serde_json::json!([]));
+    assert_eq!(settings["blockedReasons"], serde_json::json!([]));
+}
+
+fn sync_fixture_at(
+    config_path: &std::path::Path,
+    now: chrono::DateTime<chrono::Utc>,
+) -> sync::SyncReport {
+    let state_path = config_path.with_extension("breaks.json");
+    let store = BreakStore::at(state_path);
+    sync::sync_at_with_store(config_path.to_path_buf(), now, &store).unwrap()
 }

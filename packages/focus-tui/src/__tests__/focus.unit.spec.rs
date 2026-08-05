@@ -3,11 +3,15 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use chrono::TimeZone;
+use chrono::{SecondsFormat, TimeZone};
 use tempfile::tempdir;
 
 use crate::{
-    chromium::{render_url_blocklist, write_url_blocklist},
+    break_store::BreakStore,
+    chromium::{
+        render_managed_extension_policy, write_managed_extension_policy, ExtensionBlockReason,
+        FOCUS_EXTENSION_ID,
+    },
     config,
     domain::{normalize_domain, normalize_domains},
     hosts::{compose_hosts_content, strip_managed_block, BEGIN_MARKER, END_MARKER},
@@ -46,21 +50,29 @@ fn normalize_domains_sorts_and_deduplicates_blocking_targets() {
 }
 
 #[test]
-fn render_url_blocklist_creates_managed_chromium_policy() {
-    let policy = render_url_blocklist(&["YouTube.com".into(), "reddit.com".into()]).unwrap();
+fn render_managed_extension_policy_creates_redirect_state() {
+    let blocked_until = chrono::Utc.with_ymd_and_hms(2026, 7, 17, 21, 0, 0).unwrap();
+    let reason =
+        ExtensionBlockReason::new("YouTube.com", vec!["work".into()], blocked_until).unwrap();
+    let policy = render_managed_extension_policy(&[reason]).unwrap();
     let parsed: serde_json::Value = serde_json::from_str(&policy).unwrap();
+    let settings = &parsed["3rdparty"]["extensions"][FOCUS_EXTENSION_ID];
+
+    assert_eq!(parsed["URLBlocklist"], serde_json::json!([]));
+    assert_eq!(settings["blockedReasons"][0]["domain"], "youtube.com");
+    assert_eq!(settings["blockedReasons"][0]["profileNames"][0], "work");
     assert_eq!(
-        parsed["URLBlocklist"],
-        serde_json::json!(["reddit.com", "youtube.com"])
+        settings["blockedReasons"][0]["blockedUntil"],
+        blocked_until.to_rfc3339_opts(SecondsFormat::Secs, true)
     );
 }
 
 #[test]
-fn write_url_blocklist_is_idempotent() {
+fn write_managed_extension_policy_is_idempotent() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("managed/focus.json");
-    let first = write_url_blocklist(&path, &["reddit.com".into()]).unwrap();
-    let second = write_url_blocklist(&path, &["reddit.com".into()]).unwrap();
+    let first = write_managed_extension_policy(&path, &[]).unwrap();
+    let second = write_managed_extension_policy(&path, &[]).unwrap();
     assert!(first.changed);
     assert!(!second.changed);
 }
@@ -85,6 +97,10 @@ fn default_work_profile_is_active_during_brasilia_workday() {
     let now = chrono::Utc.with_ymd_and_hms(2026, 7, 2, 13, 0, 0).unwrap();
     let profiles = active_profiles(&FocusConfig::default(), now).unwrap();
     assert_eq!(profiles[0].name, "work");
+    assert_eq!(
+        profiles[0].blocked_until,
+        chrono::Utc.with_ymd_and_hms(2026, 7, 2, 15, 0, 0).unwrap()
+    );
 }
 
 #[test]
@@ -102,6 +118,23 @@ fn overnight_schedule_matches_after_midnight() {
         .with_ymd_and_hms(2026, 7, 4, 1, 0, 0)
         .unwrap();
     assert!(schedule_matches(&schedule, now).unwrap());
+}
+
+#[test]
+fn overnight_profile_reports_release_after_midnight() {
+    let mut config = FocusConfig::default();
+    config.profiles.get_mut("work").unwrap().schedules = vec![crate::model::Schedule::new(
+        vec!["Fri".into()],
+        "22:00",
+        "02:00",
+    )];
+    let now = chrono::Utc.with_ymd_and_hms(2026, 7, 4, 4, 0, 0).unwrap();
+    let profile = active_profiles(&config, now).unwrap().remove(0);
+
+    assert_eq!(
+        profile.blocked_until,
+        chrono::Utc.with_ymd_and_hms(2026, 7, 4, 5, 0, 0).unwrap()
+    );
 }
 
 #[test]
@@ -222,7 +255,8 @@ fn sync_at_writes_only_temp_hosts_file_for_active_schedule() {
     config::save_config(&config_path, &config).unwrap();
 
     let now = chrono::Utc.with_ymd_and_hms(2026, 7, 2, 13, 0, 0).unwrap();
-    let report = sync::sync_at(&config_path, now).unwrap();
+    let store = BreakStore::at(dir.path().join("breaks.json"));
+    let report = sync::sync_at_with_store(config_path, now, &store).unwrap();
     let hosts = fs::read_to_string(&hosts_path).unwrap();
     let policy = fs::read_to_string(&policy_path).unwrap();
 
