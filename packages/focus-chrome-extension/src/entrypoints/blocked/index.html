@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="pt-BR" data-ready="false">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="dark">
+    <title>Site bloqueado · Focus</title>
+    <link rel="stylesheet" href="./style.css">
+    <script type="module" src="./main.js"></script>
+  </head>
+  <body>
+    <header class="site-header" aria-label="Focus">
+      <a class="wordmark" href="about:blank" aria-label="Focus, abrir página em branco">F<span>o</span>cus</a>
+    </header>
+
+    <main class="block-page" aria-labelledby="blocked-title">
+      <svg class="focus-ring" viewBox="0 0 160 160" width="207" height="207" aria-hidden="true">
+        <circle cx="80" cy="80" r="65" fill="none" stroke="currentColor" stroke-width="16" />
+      </svg>
+
+      <h1 id="blocked-title" title="">Este site está bloqueado</h1>
+
+      <div class="status-lines" aria-live="polite">
+        <p class="status-line">
+          <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true">
+            <path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm7 8a7 7 0 0 0-14 0" />
+          </svg>
+          <span id="profile-status">Perfil Focus ativo</span>
+        </p>
+        <p class="status-line">
+          <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true">
+            <circle cx="12" cy="12" r="9" />
+            <path d="M12 7v5l3 2" />
+          </svg>
+          <span id="release-status">Consultando horário de liberação</span>
+        </p>
+      </div>
+
+      <p class="encouragement">Até lá, mantenha o foco no que você escolheu terminar.</p>
+      <button id="back-button" type="button">Voltar</button>
+    </main>
+
+    <footer>Focus <span aria-hidden="true">·</span> bloqueio local</footer>
+  </body>
+</html>

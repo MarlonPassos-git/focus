@@ -23,6 +23,7 @@ pub enum Command {
     Sync(ConfigArg),
     Status(ConfigArg),
     Reset(ConfigArg),
+    Break(ConfigArg),
     Session(SessionArgs),
     Profile(ProfileArgs),
     Domain(DomainArgs),

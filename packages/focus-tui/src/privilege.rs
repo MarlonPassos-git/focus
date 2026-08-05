@@ -1,5 +1,7 @@
 use std::path::Path;
 
+use anyhow::{bail, Result};
+
 pub const SUDO_NOTICE: &str = "no sudo: save/sync need admin";
 
 /// Return the compact TUI notice when system paths need admin access.
@@ -29,6 +31,15 @@ pub fn sudo_notice_for_paths(
         return Some(SUDO_NOTICE);
     }
     None
+}
+
+pub(crate) fn require_break_root(effective_uid: u32) -> Result<()> {
+    if effective_uid != 0 {
+        bail!(
+            "effective uid '{effective_uid}' cannot start Break, expected root; run 'sudo focus break'"
+        );
+    }
+    Ok(())
 }
 
 /// Return the Unix effective user id used for admin detection.

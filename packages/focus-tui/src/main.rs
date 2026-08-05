@@ -1,8 +1,10 @@
 use std::{path::PathBuf, process::ExitCode, thread};
 
 use anyhow::Result;
+use chrono::Utc;
 use clap::Parser;
 use focus::{
+    break_command,
     cli::{
         Cli, Command, ConfigArg, DomainCommand, ProfileCommand, ScheduleCommand, SystemdCommand,
     },
@@ -45,6 +47,10 @@ fn run_focus_command(cli: Cli) -> Result<()> {
             args.config,
             &global_config,
         ))?)),
+        Command::Break(args) => break_command::run(config::resolve_config_path(config_arg(
+            args.config,
+            &global_config,
+        ))?),
         Command::Session(args) => run_profile_session(
             config_arg(args.config, &global_config),
             args.profile,
@@ -84,6 +90,7 @@ fn run_init(config_path: Option<PathBuf>, force: bool) -> Result<()> {
 
 fn print_sync(result: Result<sync::SyncReport>) -> Result<()> {
     let report = result?;
+    print_warnings(&report.warnings);
     println!("profiles: {}", report.profile_names.join(", "));
     println!("domains: {}", report.domains.join(", "));
     println!("hosts: {}", report.hosts_path.display());
@@ -93,18 +100,29 @@ fn print_sync(result: Result<sync::SyncReport>) -> Result<()> {
 }
 
 fn print_status(config_path: PathBuf) -> Result<()> {
-    let cfg = config::load_config(&config_path)?;
-    let report = sync::preview_now(&cfg)?;
-    println!("timezone: {}", cfg.timezone);
+    let now = Utc::now();
+    let report = sync::status_at(config_path, now)?;
+    print_warnings(&report.warnings);
+    println!("timezone: {}", report.timezone);
     println!("active profiles: {}", report.profile_names.join(", "));
     println!("active domains: {}", report.domains.join(", "));
+    for line in break_command::format_status_breaks(&report.active_breaks, now, &report.timezone)? {
+        println!("{line}");
+    }
     Ok(())
+}
+
+fn print_warnings(warnings: &[String]) {
+    for warning in warnings {
+        eprintln!("warning: {warning}");
+    }
 }
 
 fn run_profile_session(config_path: Option<PathBuf>, profile: String, time: String) -> Result<()> {
     let path = config::resolve_config_path(config_path)?;
     let duration = sync::parse_duration(&time)?;
-    let report = sync::start_profile_session(&path, &profile)?;
+    let blocked_until = Utc::now() + duration;
+    let report = sync::start_profile_session(&path, &profile, blocked_until)?;
     println!("blocked {} for {}", report.domains.join(", "), time);
     thread::sleep(duration);
     print_sync(sync::reset(path))

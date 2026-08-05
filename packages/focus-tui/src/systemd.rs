@@ -1,14 +1,34 @@
 use std::{
-    env, fs,
+    env,
+    ffi::OsString,
+    fs,
     path::{Path, PathBuf},
-    process::Command,
+    process::{self, Command},
 };
 
 use anyhow::{Context, Result};
 
+use crate::break_service::{BreakExpiryRequest, BreakExpiryScheduler};
+
 pub const SERVICE_NAME: &str = "focus-sync.service";
 pub const TIMER_NAME: &str = "focus-sync.timer";
 const SYSTEMD_UNIT_DIR: &str = "/etc/systemd/system";
+
+pub(crate) struct SystemdBreakExpiryScheduler;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct BreakExpiryCommand {
+    pub program: OsString,
+    pub args: Vec<OsString>,
+}
+
+impl BreakExpiryScheduler for SystemdBreakExpiryScheduler {
+    fn schedule_expiry(&self, request: &BreakExpiryRequest) -> Result<()> {
+        let binary = current_binary_path()?;
+        let command = break_expiry_command(request, &binary);
+        run_break_expiry_command(command)
+    }
+}
 
 /// Render the service unit that runs Focus sync.
 ///
@@ -85,6 +105,88 @@ pub fn uninstall_units() -> Result<()> {
     remove_unit(SERVICE_NAME)?;
     remove_unit(TIMER_NAME)?;
     run_systemctl(&["daemon-reload"])
+}
+
+pub(crate) fn ensure_sync_timer_active() -> Result<()> {
+    let status = Command::new("systemctl")
+        .args(["is-active", "--quiet", TIMER_NAME])
+        .status()
+        .context("systemctl 'is-active' failed to start, expected systemd host")?;
+    validate_sync_timer_active(status.success())
+}
+
+pub(crate) fn validate_sync_timer_active(is_active: bool) -> Result<()> {
+    if is_active {
+        return Ok(());
+    }
+    anyhow::bail!(
+        "systemd unit '{TIMER_NAME}' is not active, expected recovery timer; run 'sudo focus systemd install'"
+    )
+}
+
+pub(crate) fn break_expiry_command(
+    request: &BreakExpiryRequest,
+    binary_path: &Path,
+) -> BreakExpiryCommand {
+    BreakExpiryCommand {
+        program: OsString::from("systemd-run"),
+        args: break_expiry_args(request, binary_path),
+    }
+}
+
+fn break_expiry_args(request: &BreakExpiryRequest, binary_path: &Path) -> Vec<OsString> {
+    let unit = expiry_unit_name(request);
+    [
+        format!("--unit={unit}"),
+        format!("--on-active={}ms", request.duration_ms),
+        "--timer-property=AccuracySec=1s".to_string(),
+        "--timer-property=RandomizedDelaySec=0".to_string(),
+        "--collect".to_string(),
+        "--quiet".to_string(),
+    ]
+    .into_iter()
+    .map(OsString::from)
+    .chain(command_tail(request, binary_path))
+    .collect()
+}
+
+fn command_tail(request: &BreakExpiryRequest, binary_path: &Path) -> Vec<OsString> {
+    vec![
+        binary_path.as_os_str().to_owned(),
+        OsString::from("sync"),
+        OsString::from("--config"),
+        request.config_path.as_os_str().to_owned(),
+    ]
+}
+
+fn expiry_unit_name(request: &BreakExpiryRequest) -> String {
+    format!(
+        "focus-break-{}-{}-{}",
+        request.state_key,
+        request.expires_at.timestamp_millis(),
+        process::id()
+    )
+}
+
+fn run_break_expiry_command(command: BreakExpiryCommand) -> Result<()> {
+    let status = Command::new(&command.program)
+        .args(&command.args)
+        .status()
+        .with_context(|| expiry_start_error(&command))?;
+    if status.success() {
+        return Ok(());
+    }
+    anyhow::bail!(
+        "systemd-run '{:?}' exited with {status}, expected scheduled Break expiry",
+        command.args
+    )
+}
+
+fn expiry_start_error(command: &BreakExpiryCommand) -> String {
+    format!(
+        "systemd-run '{:?}' failed to start, expected transient Break timer",
+        command.args
+    )
 }
 
 fn current_binary_path() -> Result<PathBuf> {

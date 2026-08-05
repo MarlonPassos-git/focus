@@ -1,4 +1,5 @@
 pub(crate) mod app;
+pub(crate) mod break_selector;
 pub(crate) mod ui;
 
 use std::{io, path::PathBuf, time::Duration};
@@ -12,6 +13,8 @@ use crossterm::{
 };
 use ratatui::{backend::CrosstermBackend, Terminal};
 
+use crate::{breaks::format_break_duration, breaks::BreakCandidate};
+
 type FocusTerminal = Terminal<CrosstermBackend<io::Stdout>>;
 
 /// Run the interactive Ratatui app.
@@ -22,10 +25,27 @@ type FocusTerminal = Terminal<CrosstermBackend<io::Stdout>>;
 /// run("/etc/focus/config.toml".into()).unwrap();
 /// ```
 pub fn run(config_path: PathBuf) -> Result<()> {
+    with_terminal(|terminal| run_app(terminal, config_path))
+}
+
+pub(crate) fn select_break_domains(
+    candidates: Vec<BreakCandidate>,
+    duration_ms: u64,
+    timezone: chrono_tz::Tz,
+) -> Result<Vec<String>> {
+    let duration = format_break_duration(duration_ms);
+    with_terminal(|terminal| break_selector::run(terminal, candidates, duration, timezone))
+}
+
+fn with_terminal<T>(run: impl FnOnce(&mut FocusTerminal) -> Result<T>) -> Result<T> {
     let mut terminal = start_terminal()?;
-    let result = run_app(&mut terminal, config_path);
-    restore_terminal()?;
-    result
+    let run_result = run(&mut terminal);
+    let restore_result = restore_terminal();
+    match (run_result, restore_result) {
+        (Err(error), _) => Err(error),
+        (Ok(value), Ok(())) => Ok(value),
+        (Ok(_), Err(error)) => Err(error),
+    }
 }
 
 fn start_terminal() -> Result<FocusTerminal> {
@@ -52,13 +72,20 @@ fn run_app(terminal: &mut FocusTerminal, config_path: PathBuf) -> Result<()> {
 }
 
 fn handle_event(app: &mut FocusApp) -> Result<bool> {
-    if !event::poll(Duration::from_millis(200))? {
-        return Ok(false);
-    }
-    let Event::Key(key) = event::read()? else {
+    let Some(key) = read_key()? else {
         return Ok(false);
     };
-    handle_key(app, key.code)
+    handle_key(app, key)
+}
+
+fn read_key() -> Result<Option<KeyCode>> {
+    if !event::poll(Duration::from_millis(200))? {
+        return Ok(None);
+    }
+    let Event::Key(key) = event::read()? else {
+        return Ok(None);
+    };
+    Ok(Some(key.code))
 }
 
 fn handle_key(app: &mut FocusApp, key: KeyCode) -> Result<bool> {

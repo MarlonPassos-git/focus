@@ -1,0 +1,25 @@
+{
+  "type": "object",
+  "properties": {
+    "blockedReasons": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "domain": {
+            "type": "string"
+          },
+          "profileNames": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "blockedUntil": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}
