@@ -191,6 +191,22 @@ fn tui_render_shows_sudo_notice_in_header() {
 }
 
 #[test]
+fn tui_domains_view_scrolls_to_keep_selected_domain_visible() {
+    let mut app = focus_app_with_sudo_notice(None);
+    app.screen = Screen::Domains;
+    app.config.profiles.get_mut("work").unwrap().domains = numbered_domains(30);
+
+    for _ in 0..29 {
+        app.move_down();
+    }
+
+    let text = rendered_focus_app_text(&app);
+    assert!(text.contains("> domain-29.example"));
+    assert!(!text.contains("domain-00.example"));
+    assert!(text.contains("Status"));
+}
+
+#[test]
 fn sync_at_writes_only_temp_hosts_file_for_active_schedule() {
     let dir = tempdir().unwrap();
     let hosts_path = dir.path().join("hosts");
@@ -244,6 +260,12 @@ fn focus_app_with_sudo_notice(sudo_notice: Option<&'static str>) -> FocusApp {
         message: "status".into(),
         sudo_notice,
     }
+}
+
+fn numbered_domains(count: usize) -> Vec<String> {
+    (0..count)
+        .map(|index| format!("domain-{index:02}.example"))
+        .collect()
 }
 
 fn rendered_focus_app_text(app: &FocusApp) -> String {
