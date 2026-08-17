@@ -1,7 +1,8 @@
 # focus-tui
 
-Primary Focus package. Rust binary owns profiles, schedules, terminal UI,
-`/etc/hosts` enforcement, Chromium managed state, and systemd synchronization.
+Primary Focus package. Rust binary always owns profiles, schedules, terminal
+UI, `/etc/hosts` enforcement, and systemd synchronization. Optional Cargo
+feature `chromium` adds browser policy and a localhost block page.
 
 ## Features
 
@@ -9,11 +10,25 @@ Primary Focus package. Rust binary owns profiles, schedules, terminal UI,
 - Domains and weekly schedules per profile
 - Timezone-aware checks, defaulting to `America/Sao_Paulo`
 - Ratatui management interface
-- Idempotent hosts and Chromium policy writes
+- Idempotent hosts writes
 - One-minute systemd reconciliation
 - Manual timed sessions
 - Interactive multi-domain Breaks for scheduled blocking
-- Release-time metadata for the companion Chrome extension
+- Optional Chromium policy, embedded page server, and release-time metadata
+
+## Cargo variants
+
+```bash
+# Minimal: TUI, CLI, hosts, Breaks, and schedule timer
+cargo build --workspace --release
+
+# Complete: minimal variant plus Chromium integration
+cargo build --workspace --release --features chromium
+```
+
+The complete binary adds `focus serve`, the `focus-page.service` unit, managed
+policy writes, and the embedded block-page assets. The minimal binary contains
+none of those runtime paths.
 
 ## Config
 
@@ -23,6 +38,7 @@ Default path: `/etc/focus/config.toml`.
 timezone = "America/Sao_Paulo"
 hosts_path = "/etc/hosts"
 chromium_policy_path = "/etc/chromium/policies/managed/focus.json"
+chromium_blocked_page_bind = "127.0.0.1:47891"
 break_duration_ms = 300000
 
 [profiles.work]
@@ -57,8 +73,8 @@ block:
 # END FOCUS MANAGED BLOCK
 ```
 
-Managed browser policy contains extension state instead of a native URL
-blocklist:
+With feature `chromium`, managed browser policy contains extension state
+instead of a native URL blocklist:
 
 ```json
 {
@@ -66,6 +82,7 @@ blocklist:
   "3rdparty": {
     "extensions": {
       "bakopikenojlbifnfhhobibnhgjfplme": {
+        "blockedPageUrl": "http://127.0.0.1:47891",
         "blockedReasons": [
           {
             "domain": "youtube.com",
@@ -80,7 +97,8 @@ blocklist:
 ```
 
 `/etc/hosts` remains the enforcement fallback. The companion extension reads
-managed state and redirects top-level navigation before network resolution.
+managed state and redirects top-level navigation before network resolution to
+`/blocked` on the loopback server.
 
 ## CLI
 
@@ -90,6 +108,8 @@ sudo focus sync
 sudo focus reset
 sudo focus break
 sudo focus session --profile work --time 45m
+# chromium variant only
+focus serve --config /etc/focus/config.toml
 ```
 
 `focus break` requires root and an active `focus-sync.timer`. It lists Domains
@@ -164,7 +184,9 @@ From repository root:
 ```bash
 cargo fmt --all
 cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy --workspace --all-targets --features chromium -- -D warnings
 cargo test --workspace
+cargo test --workspace --features chromium
 ```
 
 Rust tests live under `src/__tests__/*.{unit,integration}.spec.rs`.

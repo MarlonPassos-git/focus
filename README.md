@@ -8,29 +8,37 @@ separate packages with one shared purpose.
 
 | Package | Role | Status |
 | --- | --- | --- |
-| [`focus-tui`](packages/focus-tui) | Profiles, schedules, CLI/TUI, `/etc/hosts`, Chromium policy, and systemd timer | Primary |
-| [`focus-chrome-extension`](packages/focus-chrome-extension) | Local Manifest V3 redirect and custom blocked page | Optional companion |
+| [`focus-tui`](packages/focus-tui) | Profiles, schedules, CLI/TUI, `/etc/hosts`, and systemd synchronization | Primary |
+| [`focus-chrome-extension`](packages/focus-chrome-extension) | Manifest V3 integration with the optional local block page | Optional companion |
 
-The primary package always blocks through `/etc/hosts`. The extension upgrades
-the browser experience from a network error to a fast local page that explains
-which site and profile are active and when access returns.
+The default Rust binary blocks only through `/etc/hosts`. Cargo feature
+`chromium` adds managed Chromium policy, the embedded localhost page server,
+and its systemd service. The extension redirects before DNS resolution, so the
+page remains reachable and regular keyboard extensions can run on its `http`
+URL.
 
 ```text
 focus sync
   ├─ writes active domains to /etc/hosts
-  └─ writes blockedReasons to Chromium managed storage
+  └─ [chromium] writes blockedReasons + blockedPageUrl to managed storage
        └─ extension creates DNR redirects
-            └─ chrome-extension://…/blocked.html
+            └─ http://127.0.0.1:47891/blocked?domain=…
 ```
 
 No blocked-page font, image, script, or stylesheet is fetched from the network.
 
 ## Build and install
 
-Build the primary package from repository root:
+Build the minimal TUI/hosts variant from repository root:
 
 ```bash
 cargo build --workspace --release
+```
+
+Build the complete local variant with Chromium integration:
+
+```bash
+cargo build --workspace --release --features chromium
 sudo install -Dm755 target/release/focus /usr/local/bin/focus
 ```
 
@@ -57,12 +65,14 @@ Google Chrome users should set this config path in `/etc/focus/config.toml`:
 
 ```toml
 chromium_policy_path = "/etc/opt/chrome/policies/managed/focus.json"
+chromium_blocked_page_bind = "127.0.0.1:47891"
 ```
 
 Chromium users can keep the default:
 
 ```toml
 chromium_policy_path = "/etc/chromium/policies/managed/focus.json"
+chromium_blocked_page_bind = "127.0.0.1:47891"
 ```
 
 ## Install the Chrome extension
@@ -86,8 +96,10 @@ Then:
 6. Open `chrome://policy` and select **Reload policies** for the first setup.
 
 Extension ID is fixed as `bakopikenojlbifnfhhobibnhgjfplme`, matching the
-managed policy written by the primary package. Later schedule changes are
-picked up automatically by `chrome.storage.onChanged`.
+managed policy written by the `chromium` variant. Later schedule changes are
+picked up automatically by `chrome.storage.onChanged`. The block page itself
+belongs to the Rust binary; the extension package contains only integration
+logic.
 
 The Focus policy intentionally leaves `URLBlocklist` empty. Native
 `URLBlocklist` entries take precedence and show Chrome's non-customizable
@@ -110,6 +122,8 @@ make package-extension
 
 Visual reference for the blocked page:
 [`docs/design/focus-blocked-page-concept.png`](docs/design/focus-blocked-page-concept.png).
+Feature boundary and runtime ownership:
+[`docs/architecture/chromium-feature.md`](docs/architecture/chromium-feature.md).
 
 ## Project lineage
 
