@@ -45,15 +45,18 @@ fn selected_break_removes_only_chosen_domain_from_both_backends() {
 
     assert!(matches!(outcome, BreakStartOutcome::Started(_)));
     let hosts = fs::read_to_string(&fixture.hosts_path).unwrap();
-    let reasons = fixture.policy_reasons();
     assert!(!hosts.contains("youtube.com"));
     assert!(hosts.contains("reddit.com"));
-    assert!(!reasons
-        .iter()
-        .any(|reason| reason["domain"] == "youtube.com"));
-    assert!(reasons
-        .iter()
-        .any(|reason| reason["domain"] == "reddit.com"));
+    #[cfg(feature = "chromium")]
+    {
+        let reasons = fixture.policy_reasons();
+        assert!(!reasons
+            .iter()
+            .any(|reason| reason["domain"] == "youtube.com"));
+        assert!(reasons
+            .iter()
+            .any(|reason| reason["domain"] == "reddit.com"));
+    }
     assert_eq!(scheduler.requests.lock().unwrap().len(), 1);
 }
 
@@ -76,6 +79,7 @@ fn expiry_sync_restores_domain_to_hosts_and_extension_policy() {
     assert!(fs::read_to_string(&fixture.hosts_path)
         .unwrap()
         .contains("youtube.com"));
+    #[cfg(feature = "chromium")]
     assert!(fixture
         .policy_reasons()
         .iter()
@@ -185,6 +189,7 @@ fn scheduler_failure_keeps_state_and_backends_unchanged() {
     assert!(!fs::read_to_string(&fixture.hosts_path)
         .unwrap()
         .contains(BEGIN_MARKER));
+    #[cfg(feature = "chromium")]
     assert!(!fixture.policy_path.exists());
 }
 
@@ -209,6 +214,7 @@ struct BreakFixture {
     _directory: TempDir,
     config_path: PathBuf,
     hosts_path: PathBuf,
+    #[cfg(feature = "chromium")]
     policy_path: PathBuf,
     state_path: PathBuf,
     store: BreakStore,
@@ -223,19 +229,18 @@ impl BreakFixture {
         let directory = tempdir().unwrap();
         let config_path = directory.path().join("config.toml");
         let hosts_path = directory.path().join("hosts");
-        let policy_path = directory.path().join("focus.json");
         let state_path = directory.path().join("breaks.json");
         fs::write(&hosts_path, "127.0.0.1 localhost\n").unwrap();
-        config::save_config(
-            &config_path,
-            &scheduled_config(&hosts_path, &policy_path, schedules),
-        )
-        .unwrap();
+        let config = scheduled_config(&hosts_path, schedules);
+        config::save_config(&config_path, &config).unwrap();
         let store = BreakStore::at(state_path.clone());
+        #[cfg(feature = "chromium")]
+        let policy_path = directory.path().join("focus.json");
         Self {
             _directory: directory,
             config_path,
             hosts_path,
+            #[cfg(feature = "chromium")]
             policy_path,
             state_path,
             store,
@@ -258,6 +263,7 @@ impl BreakFixture {
         .unwrap()
     }
 
+    #[cfg(feature = "chromium")]
     fn policy_reasons(&self) -> Vec<serde_json::Value> {
         let policy: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(&self.policy_path).unwrap()).unwrap();
@@ -268,18 +274,19 @@ impl BreakFixture {
     }
 }
 
-fn scheduled_config(
-    hosts_path: &std::path::Path,
-    policy_path: &std::path::Path,
-    schedules: Vec<Schedule>,
-) -> FocusConfig {
+fn scheduled_config(hosts_path: &std::path::Path, schedules: Vec<Schedule>) -> FocusConfig {
     let mut config = FocusConfig {
         timezone: "UTC".into(),
         hosts_path: hosts_path.display().to_string(),
-        chromium_policy_path: policy_path.display().to_string(),
         break_duration_ms: 300_000,
-        profiles: Default::default(),
+        #[cfg(feature = "chromium")]
+        chromium_policy_path: hosts_path
+            .with_file_name("focus.json")
+            .display()
+            .to_string(),
+        ..FocusConfig::default()
     };
+    config.profiles.clear();
     config.profiles.insert(
         "work".into(),
         Profile {

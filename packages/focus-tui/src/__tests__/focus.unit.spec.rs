@@ -3,15 +3,13 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use chrono::{SecondsFormat, TimeZone};
+use chrono::TimeZone;
+use clap::Parser;
 use tempfile::tempdir;
 
 use crate::{
     break_store::BreakStore,
-    chromium::{
-        render_managed_extension_policy, write_managed_extension_policy, ExtensionBlockReason,
-        FOCUS_EXTENSION_ID,
-    },
+    cli::Cli,
     config,
     domain::{normalize_domain, normalize_domains},
     hosts::{compose_hosts_content, strip_managed_block, BEGIN_MARKER, END_MARKER},
@@ -24,6 +22,9 @@ use crate::{
         ui,
     },
 };
+
+#[cfg(feature = "chromium")]
+use crate::cli::Command;
 
 #[test]
 fn normalize_domain_accepts_url_and_lowercases_host() {
@@ -47,34 +48,6 @@ fn normalize_domains_sorts_and_deduplicates_blocking_targets() {
     ])
     .unwrap();
     assert_eq!(domains, vec!["reddit.com", "youtube.com"]);
-}
-
-#[test]
-fn render_managed_extension_policy_creates_redirect_state() {
-    let blocked_until = chrono::Utc.with_ymd_and_hms(2026, 7, 17, 21, 0, 0).unwrap();
-    let reason =
-        ExtensionBlockReason::new("YouTube.com", vec!["work".into()], blocked_until).unwrap();
-    let policy = render_managed_extension_policy(&[reason]).unwrap();
-    let parsed: serde_json::Value = serde_json::from_str(&policy).unwrap();
-    let settings = &parsed["3rdparty"]["extensions"][FOCUS_EXTENSION_ID];
-
-    assert_eq!(parsed["URLBlocklist"], serde_json::json!([]));
-    assert_eq!(settings["blockedReasons"][0]["domain"], "youtube.com");
-    assert_eq!(settings["blockedReasons"][0]["profileNames"][0], "work");
-    assert_eq!(
-        settings["blockedReasons"][0]["blockedUntil"],
-        blocked_until.to_rfc3339_opts(SecondsFormat::Secs, true)
-    );
-}
-
-#[test]
-fn write_managed_extension_policy_is_idempotent() {
-    let dir = tempdir().unwrap();
-    let path = dir.path().join("managed/focus.json");
-    let first = write_managed_extension_policy(&path, &[]).unwrap();
-    let second = write_managed_extension_policy(&path, &[]).unwrap();
-    assert!(first.changed);
-    assert!(!second.changed);
 }
 
 #[test]
@@ -163,56 +136,44 @@ fn config_save_and_load_roundtrip_profiles() {
 
 #[test]
 fn sudo_notice_for_paths_warns_for_non_root_system_config() {
-    let notice = sudo_notice_for_paths(
-        Path::new("/etc/focus/config.toml"),
-        Path::new("/tmp/hosts"),
-        Path::new("/tmp/focus.json"),
-        1000,
-    );
+    let paths = [Path::new("/etc/focus/config.toml")];
+    let notice = sudo_notice_for_paths(&paths, 1000);
     assert_eq!(notice, Some(SUDO_NOTICE));
 }
 
 #[test]
 fn sudo_notice_for_paths_warns_for_non_root_system_hosts() {
-    let notice = sudo_notice_for_paths(
-        Path::new("/tmp/focus.toml"),
-        Path::new("/etc/hosts"),
-        Path::new("/tmp/focus.json"),
-        1000,
-    );
+    let paths = [Path::new("/tmp/focus.toml"), Path::new("/etc/hosts")];
+    let notice = sudo_notice_for_paths(&paths, 1000);
     assert_eq!(notice, Some(SUDO_NOTICE));
 }
 
 #[test]
 fn sudo_notice_for_paths_warns_for_non_root_chromium_policy() {
-    let notice = sudo_notice_for_paths(
-        Path::new("/tmp/focus.toml"),
-        Path::new("/tmp/hosts"),
-        Path::new("/etc/chromium/policies/managed/focus.json"),
-        1000,
-    );
+    let paths = [Path::new("/etc/chromium/policies/managed/focus.json")];
+    let notice = sudo_notice_for_paths(&paths, 1000);
     assert_eq!(notice, Some(SUDO_NOTICE));
 }
 
 #[test]
 fn sudo_notice_for_paths_stays_hidden_for_root() {
-    let notice = sudo_notice_for_paths(
+    let paths = [
         Path::new("/etc/focus/config.toml"),
         Path::new("/etc/hosts"),
         Path::new("/etc/chromium/policies/managed/focus.json"),
-        0,
-    );
+    ];
+    let notice = sudo_notice_for_paths(&paths, 0);
     assert_eq!(notice, None);
 }
 
 #[test]
 fn sudo_notice_for_paths_stays_hidden_for_local_paths() {
-    let notice = sudo_notice_for_paths(
+    let paths = [
         Path::new("/tmp/focus.toml"),
         Path::new("/tmp/hosts"),
         Path::new("/tmp/focus.json"),
-        1000,
-    );
+    ];
+    let notice = sudo_notice_for_paths(&paths, 1000);
     assert_eq!(notice, None);
 }
 
@@ -249,6 +210,7 @@ fn sync_at_writes_only_temp_hosts_file_for_active_schedule() {
 
     let config = FocusConfig {
         hosts_path: hosts_path.display().to_string(),
+        #[cfg(feature = "chromium")]
         chromium_policy_path: policy_path.display().to_string(),
         ..FocusConfig::default()
     };
@@ -258,15 +220,22 @@ fn sync_at_writes_only_temp_hosts_file_for_active_schedule() {
     let store = BreakStore::at(dir.path().join("breaks.json"));
     let report = sync::sync_at_with_store(config_path, now, &store).unwrap();
     let hosts = fs::read_to_string(&hosts_path).unwrap();
-    let policy = fs::read_to_string(&policy_path).unwrap();
 
     assert!(report.changed);
     assert!(hosts.contains("youtube.com"));
     assert!(hosts.contains(BEGIN_MARKER));
-    assert!(policy.contains("youtube.com"));
-    assert_eq!(report.chromium_policy_path, policy_path);
+    #[cfg(not(feature = "chromium"))]
+    assert!(!policy_path.exists());
+    #[cfg(feature = "chromium")]
+    {
+        assert!(fs::read_to_string(&policy_path)
+            .unwrap()
+            .contains("youtube.com"));
+        assert_eq!(report.chromium_policy_path, policy_path);
+    }
 }
 
+#[cfg(feature = "chromium")]
 #[test]
 fn config_without_chromium_path_loads_default_policy_path() {
     let dir = tempdir().unwrap();
@@ -281,6 +250,19 @@ fn config_without_chromium_path_loads_default_policy_path() {
         config.chromium_policy_path,
         crate::model::DEFAULT_CHROMIUM_POLICY_PATH
     );
+    assert_eq!(
+        config.chromium_blocked_page_bind,
+        crate::model::DEFAULT_CHROMIUM_BLOCKED_PAGE_BIND
+    );
+}
+
+#[test]
+fn serve_command_exists_only_in_chromium_variant() {
+    let parsed = Cli::try_parse_from(["focus", "serve"]);
+    #[cfg(feature = "chromium")]
+    assert!(matches!(parsed.unwrap().command, Some(Command::Serve(_))));
+    #[cfg(not(feature = "chromium"))]
+    assert!(parsed.is_err());
 }
 
 fn focus_app_with_sudo_notice(sudo_notice: Option<&'static str>) -> FocusApp {

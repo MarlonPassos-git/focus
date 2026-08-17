@@ -27,6 +27,19 @@ fn systemd_units_run_root_sync_every_minute() {
     assert!(timer.contains("WantedBy=timers.target"));
 }
 
+#[cfg(feature = "chromium")]
+#[test]
+fn chromium_page_service_runs_without_root() {
+    let service =
+        systemd::render_page_service_unit("/usr/local/bin/focus", "/etc/focus/config.toml");
+
+    assert!(service.contains("DynamicUser=yes"));
+    assert!(
+        service.contains("ExecStart=/usr/local/bin/focus serve --config /etc/focus/config.toml")
+    );
+    assert!(service.contains("WantedBy=multi-user.target"));
+}
+
 #[test]
 fn sync_releases_reddit_at_brasilia_end_boundary() {
     let dir = tempdir().unwrap();
@@ -49,13 +62,13 @@ fn sync_releases_reddit_at_brasilia_end_boundary() {
     let at_end = brasilia_time(2026, 7, 6, 18, 0);
     let report = sync_fixture_at(&config_path, at_end);
     let hosts = fs::read_to_string(&hosts_path).unwrap();
-    let policy = fs::read_to_string(&policy_path).unwrap();
 
     assert!(report.changed);
     assert!(!hosts.contains("reddit.com"));
     assert!(!hosts.contains(BEGIN_MARKER));
     assert!(!hosts.contains(END_MARKER));
-    assert_empty_extension_policy(&policy);
+    #[cfg(feature = "chromium")]
+    assert_empty_extension_policy(&fs::read_to_string(&policy_path).unwrap());
 }
 
 #[test]
@@ -76,9 +89,12 @@ fn sync_adds_new_active_domain_to_hosts_and_chromium_policy() {
     assert!(fs::read_to_string(&hosts_path)
         .unwrap()
         .contains("linkedin.com"));
+    #[cfg(feature = "chromium")]
     assert!(fs::read_to_string(&policy_path)
         .unwrap()
         .contains("linkedin.com"));
+    #[cfg(not(feature = "chromium"))]
+    assert!(!policy_path.exists());
 }
 
 #[test]
@@ -100,9 +116,11 @@ fn reset_clears_hosts_and_chromium_policy_together() {
     assert!(!fs::read_to_string(&hosts_path)
         .unwrap()
         .contains("reddit.com"));
+    #[cfg(feature = "chromium")]
     assert_empty_extension_policy(&fs::read_to_string(&policy_path).unwrap());
 }
 
+#[cfg(feature = "chromium")]
 #[test]
 fn manual_session_writes_release_time_to_extension_policy() {
     let dir = tempdir().unwrap();
@@ -134,9 +152,12 @@ fn reddit_until_six_config(
 ) -> FocusConfig {
     let mut config = FocusConfig {
         hosts_path: hosts_path.display().to_string(),
+        #[cfg(feature = "chromium")]
         chromium_policy_path: policy_path.display().to_string(),
         ..FocusConfig::default()
     };
+    #[cfg(not(feature = "chromium"))]
+    let _ = policy_path;
     config.profiles.clear();
     config
         .profiles
@@ -166,6 +187,7 @@ fn brasilia_time(
         .with_timezone(&chrono::Utc)
 }
 
+#[cfg(feature = "chromium")]
 fn assert_empty_extension_policy(policy: &str) {
     let policy: serde_json::Value = serde_json::from_str(policy).unwrap();
     let settings = &policy["3rdparty"]["extensions"][crate::chromium::FOCUS_EXTENSION_ID];

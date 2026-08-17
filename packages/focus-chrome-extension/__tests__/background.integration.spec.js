@@ -8,11 +8,11 @@ test('replaces stale rules with redirects from managed policy', async () => {
   const chromeApi = {
     storage: {
       managed: {
-        get: async () => ({ blockedReasons: [{ domain: 'youtube.com' }] }),
+        get: async () => ({
+          blockedPageUrl: 'http://127.0.0.1:47891',
+          blockedReasons: [{ domain: 'youtube.com' }],
+        }),
       },
-    },
-    runtime: {
-      getURL: () => 'chrome-extension://focus-id/',
     },
     declarativeNetRequest: {
       getDynamicRules: async () => [{ id: 99 }],
@@ -28,6 +28,21 @@ test('replaces stale rules with redirects from managed policy', async () => {
   assert.equal(updateRequest.addRules[0].condition.urlFilter, '||youtube.com^')
   assert.equal(
     updateRequest.addRules[0].action.redirect.url,
-    'chrome-extension://focus-id/blocked.html?domain=youtube.com',
+    'http://127.0.0.1:47891/blocked?domain=youtube.com',
   )
+})
+
+test('removes stale redirects when local server URL is unavailable', async () => {
+  let updateRequest
+  const chromeApi = {
+    storage: { managed: { get: async () => ({ blockedReasons: [{ domain: 'youtube.com' }] }) } },
+    declarativeNetRequest: {
+      getDynamicRules: async () => [{ id: 3 }],
+      updateDynamicRules: async (request) => (updateRequest = request),
+    },
+  }
+
+  await syncFocusRedirects(chromeApi)
+
+  assert.deepEqual(updateRequest, { removeRuleIds: [3], addRules: [] })
 })

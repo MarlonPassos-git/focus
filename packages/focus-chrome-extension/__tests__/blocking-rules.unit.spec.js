@@ -17,17 +17,26 @@ test('normalizes managed reasons into unique deterministic domains', () => {
   ])
 })
 
-test('builds main-frame redirects to bundled extension page', () => {
+test('builds main-frame redirects with display metadata for localhost', () => {
   const rules = buildRedirectRules(
-    [{ domain: 'youtube.com' }],
-    'chrome-extension://bakopikenojlbifnfhhobibnhgjfplme',
+    [{
+      domain: 'youtube.com',
+      profileNames: ['work', 'deep work'],
+      blockedUntil: '2026-08-17T22:00:00Z',
+    }],
+    'http://127.0.0.1:47891',
   )
 
   assert.equal(rules[0].condition.urlFilter, '||youtube.com^')
   assert.deepEqual(rules[0].condition.resourceTypes, ['main_frame'])
   assert.equal(
     rules[0].action.redirect.url,
-    'chrome-extension://bakopikenojlbifnfhhobibnhgjfplme/blocked.html?domain=youtube.com',
+    'http://127.0.0.1:47891/blocked?domain=youtube.com&profile=deep+work&profile=work&until=2026-08-17T22%3A00%3A00Z',
   )
 })
 
+test('removes redirects when managed block-page URL is missing or unsafe', () => {
+  assert.deepEqual(buildRedirectRules([{ domain: 'youtube.com' }], undefined), [])
+  assert.deepEqual(buildRedirectRules([{ domain: 'youtube.com' }], 'http://example.com'), [])
+  assert.deepEqual(buildRedirectRules([{ domain: 'youtube.com' }], 'http://127.evil.com'), [])
+})

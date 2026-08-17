@@ -2,23 +2,30 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import {
-  blockedDomainFromSearch,
+  blockedReasonFromSearch,
   createBlockedPageCopy,
-  findBlockedReason,
-  initializeBlockedPage,
   navigateBack,
   renderBlockedCopy,
-} from '../src/blocked-page.js'
+} from '../blocked-page.js'
 
-test('reads blocked domain from page query string', () => {
-  assert.equal(blockedDomainFromSearch('?domain=YouTube.com'), 'youtube.com')
-  assert.equal(blockedDomainFromSearch(''), 'Este site')
+test('reads all display metadata from localhost query string', () => {
+  const reason = blockedReasonFromSearch(
+    '?domain=YouTube.com&profile=work&profile=deep+work&until=2026-08-17T22%3A00%3A00Z',
+  )
+
+  assert.deepEqual(reason, {
+    domain: 'youtube.com',
+    profileNames: ['work', 'deep work'],
+    blockedUntil: '2026-08-17T22:00:00Z',
+  })
 })
 
-test('selects metadata only for current blocked domain', () => {
-  const reasons = [{ domain: 'reddit.com' }, { domain: 'youtube.com' }]
-  assert.deepEqual(findBlockedReason('youtube.com', reasons), reasons[1])
-  assert.equal(findBlockedReason('x.com', reasons), null)
+test('uses compact fallback metadata for direct localhost navigation', () => {
+  assert.deepEqual(blockedReasonFromSearch(''), {
+    domain: 'Este site',
+    profileNames: [],
+    blockedUntil: '',
+  })
 })
 
 test('creates profile and release copy for blocked page', () => {
@@ -32,33 +39,7 @@ test('creates profile and release copy for blocked page', () => {
   assert.match(copy.releaseStatus, /^Seu acesso volta às 18:00$/)
 })
 
-test('keeps fallback release copy compact before managed state arrives', () => {
-  const copy = createBlockedPageCopy('youtube.com', null)
-
-  assert.equal(copy.releaseStatus, 'Bloqueio ativo neste período')
-})
-
-test('renders managed state into reserved page slots', async () => {
-  const elements = fakeBlockedPageElements()
-  const documentRef = fakeDocument(elements)
-  const chromeApi = {
-    storage: {
-      managed: {
-        get: async () => ({
-          blockedReasons: [{ domain: 'youtube.com', profileNames: ['work'] }],
-        }),
-      },
-    },
-  }
-
-  await initializeBlockedPage(chromeApi, documentRef, { search: '?domain=youtube.com' })
-
-  assert.equal(elements.title.textContent, 'youtube.com está bloqueado')
-  assert.equal(elements.profile.textContent, 'Perfil work ativo')
-  assert.equal(documentRef.documentElement.dataset.ready, 'true')
-})
-
-test('renders fallback copy without replacing reserved elements', () => {
+test('renders URL copy into reserved page slots', () => {
   const elements = fakeBlockedPageElements()
   const documentRef = fakeDocument(elements)
 
@@ -77,6 +58,15 @@ test('returns to previous page when navigation history exists', () => {
   )
 
   assert.equal(wentBack, true)
+})
+
+test('opens blank page when no previous navigation exists', () => {
+  let destination
+  navigateBack({ length: 1, back: () => assert.fail('history should not be used') }, {
+    assign: (url) => (destination = url),
+  })
+
+  assert.equal(destination, 'about:blank')
 })
 
 function fakeBlockedPageElements() {
