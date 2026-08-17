@@ -3,10 +3,11 @@ use std::{path::PathBuf, time::Duration};
 use anyhow::{bail, Result};
 use chrono::{DateTime, Utc};
 
+#[cfg(feature = "chromium")]
+use crate::chromium::{self, ExtensionBlockReason};
 use crate::{
     break_store::BreakStore,
     breaks::{self, ActiveBreak, BreakExpirations},
-    chromium::{self, ExtensionBlockReason},
     config, hosts,
     model::FocusConfig,
     schedule::{self, ActiveDomainBlock},
@@ -19,6 +20,7 @@ pub struct SyncReport {
     pub active_breaks: Vec<ActiveBreak>,
     pub warnings: Vec<String>,
     pub hosts_path: PathBuf,
+    #[cfg(feature = "chromium")]
     pub chromium_policy_path: PathBuf,
     pub changed: bool,
 }
@@ -40,6 +42,7 @@ pub(crate) struct ScheduledSnapshot {
 
 struct BlockingWriteReport {
     hosts_path: PathBuf,
+    #[cfg(feature = "chromium")]
     chromium_policy_path: PathBuf,
     changed: bool,
 }
@@ -140,7 +143,10 @@ pub(crate) fn sync_at_with_store(
 /// ```
 pub fn reset(config_path: impl Into<PathBuf>) -> Result<SyncReport> {
     let config = config::load_config(config_path.into())?;
+    #[cfg(feature = "chromium")]
     let write = write_blocking_targets(&config, &[], &[])?;
+    #[cfg(not(feature = "chromium"))]
+    let write = write_blocking_targets(&config, &[])?;
     hosts::flush_dns_cache();
     Ok(empty_report(write))
 }
@@ -160,8 +166,14 @@ pub fn start_profile_session(
     let config = config::load_config(config_path.into())?;
     let profile_config = config.profile(profile)?;
     ensure_profile_domains(profile, &profile_config.domains)?;
+    #[cfg(not(feature = "chromium"))]
+    let _ = blocked_until;
+    #[cfg(feature = "chromium")]
     let reasons = manual_block_reasons(profile, &profile_config.domains, blocked_until)?;
+    #[cfg(feature = "chromium")]
     let write = write_blocking_targets(&config, &profile_config.domains, &reasons)?;
+    #[cfg(not(feature = "chromium"))]
+    let write = write_blocking_targets(&config, &profile_config.domains)?;
     hosts::flush_dns_cache();
     Ok(manual_session_report(
         profile,
@@ -205,8 +217,12 @@ pub(crate) fn write_effective_targets(
         .iter()
         .map(|block| block.domain.clone())
         .collect::<Vec<_>>();
+    #[cfg(feature = "chromium")]
     let reasons = extension_block_reasons(&blocked)?;
+    #[cfg(feature = "chromium")]
     let write = write_blocking_targets(config, &domains, &reasons)?;
+    #[cfg(not(feature = "chromium"))]
+    let write = write_blocking_targets(config, &domains)?;
     hosts::flush_dns_cache();
     Ok(effective_report(
         snapshot,
@@ -274,19 +290,25 @@ fn snapshot_report(
         active_breaks: breaks::active_breaks(expirations),
         warnings,
         hosts_path: PathBuf::from(&config.hosts_path),
+        #[cfg(feature = "chromium")]
         chromium_policy_path: PathBuf::from(&config.chromium_policy_path),
         changed: false,
     }
 }
 
+#[cfg(feature = "chromium")]
 fn write_blocking_targets(
     config: &FocusConfig,
     domains: &[String],
     reasons: &[ExtensionBlockReason],
 ) -> Result<BlockingWriteReport> {
+    let blocked_page_url = chromium::blocked_page_url(&config.chromium_blocked_page_bind)?;
     let hosts_report = hosts::write_managed_hosts(&config.hosts_path, domains)?;
-    let policy_report =
-        chromium::write_managed_extension_policy(&config.chromium_policy_path, reasons)?;
+    let policy_report = chromium::write_managed_extension_policy(
+        &config.chromium_policy_path,
+        &blocked_page_url,
+        reasons,
+    )?;
     Ok(BlockingWriteReport {
         hosts_path: hosts_report.path,
         chromium_policy_path: policy_report.path,
@@ -294,6 +316,16 @@ fn write_blocking_targets(
     })
 }
 
+#[cfg(not(feature = "chromium"))]
+fn write_blocking_targets(config: &FocusConfig, domains: &[String]) -> Result<BlockingWriteReport> {
+    let hosts_report = hosts::write_managed_hosts(&config.hosts_path, domains)?;
+    Ok(BlockingWriteReport {
+        hosts_path: hosts_report.path,
+        changed: hosts_report.changed,
+    })
+}
+
+#[cfg(feature = "chromium")]
 fn extension_block_reasons(blocks: &[ActiveDomainBlock]) -> Result<Vec<ExtensionBlockReason>> {
     blocks
         .iter()
@@ -307,6 +339,7 @@ fn extension_block_reasons(blocks: &[ActiveDomainBlock]) -> Result<Vec<Extension
         .collect()
 }
 
+#[cfg(feature = "chromium")]
 fn manual_block_reasons(
     profile: &str,
     domains: &[String],
@@ -331,6 +364,7 @@ fn effective_report(
         active_breaks: breaks::active_breaks(expirations),
         warnings,
         hosts_path: write.hosts_path,
+        #[cfg(feature = "chromium")]
         chromium_policy_path: write.chromium_policy_path,
         changed: write.changed,
     }
@@ -343,6 +377,7 @@ fn empty_report(write: BlockingWriteReport) -> SyncReport {
         active_breaks: Vec::new(),
         warnings: Vec::new(),
         hosts_path: write.hosts_path,
+        #[cfg(feature = "chromium")]
         chromium_policy_path: write.chromium_policy_path,
         changed: write.changed,
     }

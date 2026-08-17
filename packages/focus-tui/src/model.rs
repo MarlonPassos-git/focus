@@ -7,15 +7,22 @@ use crate::domain::normalize_domain;
 
 pub const DEFAULT_TIMEZONE: &str = "America/Sao_Paulo";
 pub const DEFAULT_HOSTS_PATH: &str = "/etc/hosts";
+#[cfg(feature = "chromium")]
 pub const DEFAULT_CHROMIUM_POLICY_PATH: &str = "/etc/chromium/policies/managed/focus.json";
+#[cfg(feature = "chromium")]
+pub const DEFAULT_CHROMIUM_BLOCKED_PAGE_BIND: &str = "127.0.0.1:47891";
 pub const DEFAULT_BREAK_DURATION_MS: u64 = 300_000;
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 pub struct FocusConfig {
     pub timezone: String,
     pub hosts_path: String,
+    #[cfg(feature = "chromium")]
     #[serde(default = "default_chromium_policy_path")]
     pub chromium_policy_path: String,
+    #[cfg(feature = "chromium")]
+    #[serde(default = "default_chromium_blocked_page_bind")]
+    pub chromium_blocked_page_bind: String,
     #[serde(default = "default_break_duration_ms")]
     pub break_duration_ms: u64,
     pub profiles: BTreeMap<String, Profile>,
@@ -43,15 +50,24 @@ impl Default for FocusConfig {
         Self {
             timezone: DEFAULT_TIMEZONE.to_string(),
             hosts_path: DEFAULT_HOSTS_PATH.to_string(),
+            #[cfg(feature = "chromium")]
             chromium_policy_path: default_chromium_policy_path(),
+            #[cfg(feature = "chromium")]
+            chromium_blocked_page_bind: default_chromium_blocked_page_bind(),
             break_duration_ms: default_break_duration_ms(),
             profiles,
         }
     }
 }
 
+#[cfg(feature = "chromium")]
 fn default_chromium_policy_path() -> String {
     DEFAULT_CHROMIUM_POLICY_PATH.to_string()
+}
+
+#[cfg(feature = "chromium")]
+fn default_chromium_blocked_page_bind() -> String {
+    DEFAULT_CHROMIUM_BLOCKED_PAGE_BIND.to_string()
 }
 
 fn default_break_duration_ms() -> u64 {

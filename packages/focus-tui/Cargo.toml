@@ -3,6 +3,10 @@ name = "focus"
 version = "0.1.0"
 edition = "2021"
 
+[features]
+default = []
+chromium = []
+
 [dependencies]
 anyhow = "1.0"
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }

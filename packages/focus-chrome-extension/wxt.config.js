@@ -8,20 +8,14 @@ export default defineConfig({
   outDir: 'dist',
   outDirTemplate: '.',
   manifest: {
-    name: 'Focus Block Page',
-    description: 'Redirects Focus-managed websites to a local, distraction-free block page.',
+    name: 'Focus Chromium Integration',
+    description: 'Redirects Focus-managed websites to the local Focus block-page server.',
     key: FOCUS_EXTENSION_KEY,
     permissions: ['declarativeNetRequest', 'storage'],
     host_permissions: ['<all_urls>'],
     storage: {
       managed_schema: 'schemas/managed-storage.json',
     },
-    web_accessible_resources: [
-      {
-        resources: ['blocked.html'],
-        matches: ['<all_urls>'],
-      },
-    ],
   },
   zip: {
     artifactTemplate: 'focus-chrome-extension-{{version}}.zip',

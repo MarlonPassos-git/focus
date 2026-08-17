@@ -1,10 +1,11 @@
 use std::{
     collections::BTreeMap,
     fs,
+    net::SocketAddr,
     path::{Path, PathBuf},
 };
 
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde::Serialize;
 
@@ -42,6 +43,7 @@ struct ThirdPartyPolicy<'a> {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct FocusExtensionSettings<'a> {
+    blocked_page_url: &'a str,
     blocked_reasons: &'a [ExtensionBlockReason],
 }
 
@@ -75,13 +77,16 @@ impl ExtensionBlockReason {
 /// # Example
 /// ```
 /// # use focus::chromium::render_managed_extension_policy;
-/// let policy = render_managed_extension_policy(&[]).unwrap();
+/// let policy = render_managed_extension_policy("http://127.0.0.1:47891", &[]).unwrap();
 /// assert!(policy.contains("blockedReasons"));
 /// ```
-pub fn render_managed_extension_policy(reasons: &[ExtensionBlockReason]) -> Result<String> {
+pub fn render_managed_extension_policy(
+    blocked_page_url: &str,
+    reasons: &[ExtensionBlockReason],
+) -> Result<String> {
     let policy = ChromiumManagedPolicy {
         url_blocklist: [],
-        third_party: third_party_policy(reasons),
+        third_party: third_party_policy(blocked_page_url, reasons),
     };
     let content = serde_json::to_string_pretty(&policy)
         .context("Chromium policy cannot serialize, expected JSON-safe extension state")?;
@@ -95,14 +100,15 @@ pub fn render_managed_extension_policy(reasons: &[ExtensionBlockReason]) -> Resu
 /// # use tempfile::tempdir;
 /// # use focus::chromium::write_managed_extension_policy;
 /// let dir = tempdir().unwrap();
-/// write_managed_extension_policy(dir.path().join("focus.json"), &[]).unwrap();
+/// write_managed_extension_policy(dir.path().join("focus.json"), "http://127.0.0.1:47891", &[]).unwrap();
 /// ```
 pub fn write_managed_extension_policy(
     path: impl AsRef<Path>,
+    blocked_page_url: &str,
     reasons: &[ExtensionBlockReason],
 ) -> Result<ChromiumPolicyWriteReport> {
     let path = path.as_ref();
-    let content = render_managed_extension_policy(reasons)?;
+    let content = render_managed_extension_policy(blocked_page_url, reasons)?;
     if read_existing_policy(path)?.as_deref() == Some(&content) {
         return Ok(write_report(path, false));
     }
@@ -111,8 +117,29 @@ pub fn write_managed_extension_policy(
     Ok(write_report(path, true))
 }
 
-fn third_party_policy(reasons: &[ExtensionBlockReason]) -> ThirdPartyPolicy<'_> {
+/// Convert a loopback bind address into the HTTP origin used by the extension.
+///
+/// # Example
+/// ```
+/// # use focus::chromium::blocked_page_url;
+/// assert_eq!(blocked_page_url("127.0.0.1:47891").unwrap(), "http://127.0.0.1:47891");
+/// ```
+pub fn blocked_page_url(bind: &str) -> Result<String> {
+    let address = bind.parse::<SocketAddr>().with_context(|| {
+        format!("Chromium bind '{bind}' is invalid, expected loopback IP and port")
+    })?;
+    if !address.ip().is_loopback() || address.port() == 0 {
+        bail!("Chromium bind '{bind}' is unsafe, expected loopback IP and non-zero port");
+    }
+    Ok(format!("http://{address}"))
+}
+
+fn third_party_policy<'a>(
+    blocked_page_url: &'a str,
+    reasons: &'a [ExtensionBlockReason],
+) -> ThirdPartyPolicy<'a> {
     let settings = FocusExtensionSettings {
+        blocked_page_url,
         blocked_reasons: reasons,
     };
     ThirdPartyPolicy {

@@ -34,12 +34,7 @@ pub struct FocusApp {
 impl FocusApp {
     pub fn load(config_path: PathBuf) -> Result<Self> {
         let config = config::load_or_default(&config_path)?;
-        let sudo_notice = privilege::sudo_notice_for_paths(
-            &config_path,
-            Path::new(&config.hosts_path),
-            Path::new(&config.chromium_policy_path),
-            privilege::current_effective_uid(),
-        );
+        let sudo_notice = config_sudo_notice(&config_path, &config);
         Ok(Self {
             config_path,
             config,
@@ -256,6 +251,18 @@ impl FocusApp {
             _ => self.profile_names().len(),
         }
     }
+}
+
+fn config_sudo_notice(config_path: &Path, config: &FocusConfig) -> Option<&'static str> {
+    #[cfg(not(feature = "chromium"))]
+    let paths = [config_path, Path::new(&config.hosts_path)];
+    #[cfg(feature = "chromium")]
+    let paths = [
+        config_path,
+        Path::new(&config.hosts_path),
+        Path::new(&config.chromium_policy_path),
+    ];
+    privilege::sudo_notice_for_paths(&paths, privilege::current_effective_uid())
 }
 
 pub fn current_input(input_mode: &InputMode) -> &str {

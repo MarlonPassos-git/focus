@@ -29,6 +29,8 @@ pub enum Command {
     Domain(DomainArgs),
     Schedule(ScheduleArgs),
     Systemd(SystemdArgs),
+    #[cfg(feature = "chromium")]
+    Serve(ConfigArg),
 }
 
 #[derive(Args, Debug, Default)]

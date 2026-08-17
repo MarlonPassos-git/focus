@@ -10,6 +10,8 @@ use focus::{
     },
     config, model, sync, systemd, tui,
 };
+#[cfg(feature = "chromium")]
+use focus::{chromium_server, model::FocusConfig};
 
 fn main() -> ExitCode {
     match run_focus_command(Cli::parse()) {
@@ -68,6 +70,8 @@ fn run_focus_command(cli: Cli) -> Result<()> {
         Command::Systemd(args) => {
             run_systemd_command(config_arg(args.config, &global_config), args.command)
         }
+        #[cfg(feature = "chromium")]
+        Command::Serve(args) => run_chromium_server(config_arg(args.config, &global_config)),
     }
 }
 
@@ -94,9 +98,22 @@ fn print_sync(result: Result<sync::SyncReport>) -> Result<()> {
     println!("profiles: {}", report.profile_names.join(", "));
     println!("domains: {}", report.domains.join(", "));
     println!("hosts: {}", report.hosts_path.display());
+    #[cfg(feature = "chromium")]
     println!("chromium policy: {}", report.chromium_policy_path.display());
     println!("changed: {}", report.changed);
     Ok(())
+}
+
+#[cfg(feature = "chromium")]
+fn run_chromium_server(config_path: Option<PathBuf>) -> Result<()> {
+    let path = config::resolve_config_path(config_path)?;
+    let config = config::load_config(path)?;
+    run_configured_chromium_server(&config)
+}
+
+#[cfg(feature = "chromium")]
+fn run_configured_chromium_server(config: &FocusConfig) -> Result<()> {
+    chromium_server::run_blocked_page_server(&config.chromium_blocked_page_bind)
 }
 
 fn print_status(config_path: PathBuf) -> Result<()> {

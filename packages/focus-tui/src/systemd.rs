@@ -12,6 +12,8 @@ use crate::break_service::{BreakExpiryRequest, BreakExpiryScheduler};
 
 pub const SERVICE_NAME: &str = "focus-sync.service";
 pub const TIMER_NAME: &str = "focus-sync.timer";
+#[cfg(feature = "chromium")]
+pub const PAGE_SERVICE_NAME: &str = "focus-page.service";
 const SYSTEMD_UNIT_DIR: &str = "/etc/systemd/system";
 
 pub(crate) struct SystemdBreakExpiryScheduler;
@@ -60,6 +62,27 @@ pub fn render_timer_unit() -> String {
     )
 }
 
+/// Render the rootless service that serves the embedded Chromium block page.
+///
+/// # Example
+/// ```
+/// # use focus::systemd::render_page_service_unit;
+/// let unit = render_page_service_unit("/usr/local/bin/focus", "/etc/focus/config.toml");
+/// assert!(unit.contains("DynamicUser=yes"));
+/// ```
+#[cfg(feature = "chromium")]
+pub fn render_page_service_unit(
+    binary_path: impl AsRef<Path>,
+    config_path: impl AsRef<Path>,
+) -> String {
+    format!(
+        "[Unit]\nDescription=Serve the Focus Chromium block page\nAfter=network.target\nConditionPathExists={}\n\n[Service]\nType=simple\nDynamicUser=yes\nExecStart={} serve --config {}\nRestart=on-failure\nNoNewPrivileges=yes\nPrivateTmp=yes\nProtectHome=yes\nProtectSystem=strict\nRestrictAddressFamilies=AF_INET AF_INET6\n\n[Install]\nWantedBy=multi-user.target\n",
+        config_path.as_ref().display(),
+        binary_path.as_ref().display(),
+        config_path.as_ref().display()
+    )
+}
+
 /// Print service and timer units to stdout.
 ///
 /// # Example
@@ -69,11 +92,17 @@ pub fn render_timer_unit() -> String {
 /// ```
 pub fn print_units(config_path: impl AsRef<Path>) -> Result<()> {
     let binary = current_binary_path()?;
+    let config_path = config_path.as_ref();
     println!(
         "# {SERVICE_NAME}\n{}",
-        render_service_unit(binary, config_path)
+        render_service_unit(&binary, config_path)
     );
     println!("# {TIMER_NAME}\n{}", render_timer_unit());
+    #[cfg(feature = "chromium")]
+    println!(
+        "# {PAGE_SERVICE_NAME}\n{}",
+        render_page_service_unit(&binary, config_path)
+    );
     Ok(())
 }
 
@@ -86,10 +115,18 @@ pub fn print_units(config_path: impl AsRef<Path>) -> Result<()> {
 /// ```
 pub fn install_units(config_path: impl AsRef<Path>) -> Result<()> {
     let binary = current_binary_path()?;
-    write_unit(SERVICE_NAME, &render_service_unit(binary, config_path))?;
+    let config_path = config_path.as_ref();
+    write_unit(SERVICE_NAME, &render_service_unit(&binary, config_path))?;
     write_unit(TIMER_NAME, &render_timer_unit())?;
+    #[cfg(feature = "chromium")]
+    write_unit(
+        PAGE_SERVICE_NAME,
+        &render_page_service_unit(&binary, config_path),
+    )?;
     run_systemctl(&["daemon-reload"])?;
     run_systemctl(&["enable", "--now", TIMER_NAME])?;
+    #[cfg(feature = "chromium")]
+    run_systemctl(&["enable", "--now", PAGE_SERVICE_NAME])?;
     run_systemctl(&["start", SERVICE_NAME])
 }
 
@@ -102,8 +139,12 @@ pub fn install_units(config_path: impl AsRef<Path>) -> Result<()> {
 /// ```
 pub fn uninstall_units() -> Result<()> {
     run_systemctl(&["disable", "--now", TIMER_NAME])?;
+    #[cfg(feature = "chromium")]
+    run_systemctl(&["disable", "--now", PAGE_SERVICE_NAME])?;
     remove_unit(SERVICE_NAME)?;
     remove_unit(TIMER_NAME)?;
+    #[cfg(feature = "chromium")]
+    remove_unit(PAGE_SERVICE_NAME)?;
     run_systemctl(&["daemon-reload"])
 }
 

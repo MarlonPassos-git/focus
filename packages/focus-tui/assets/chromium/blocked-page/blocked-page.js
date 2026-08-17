@@ -1,23 +1,19 @@
 /**
- * Read and validate a blocked domain from the extension-page query string.
- * @example blockedDomainFromSearch('?domain=youtube.com')
+ * Read display-only block metadata from the localhost page query string.
+ * @example blockedReasonFromSearch('?domain=youtube.com&profile=work')
  */
-export function blockedDomainFromSearch(search) {
-  const domain = new URLSearchParams(search).get('domain')?.trim().toLowerCase() ?? ''
-  return domain || 'Este site'
+export function blockedReasonFromSearch(search) {
+  const parameters = new URLSearchParams(search)
+  const domain = parameters.get('domain')?.trim().toLowerCase() ?? ''
+  return {
+    domain: domain || 'Este site',
+    profileNames: parameters.getAll('profile'),
+    blockedUntil: parameters.get('until') ?? '',
+  }
 }
 
 /**
- * Select managed metadata for the domain shown on the blocked page.
- * @example findBlockedReason('youtube.com', [{ domain: 'youtube.com' }])
- */
-export function findBlockedReason(domain, blockedReasons) {
-  if (!Array.isArray(blockedReasons)) return null
-  return blockedReasons.find((reason) => reason?.domain === domain) ?? null
-}
-
-/**
- * Create stable user-facing copy from managed block metadata.
+ * Create stable user-facing copy from URL metadata.
  * @example createBlockedPageCopy('youtube.com', { profileNames: ['work'] })
  */
 export function createBlockedPageCopy(domain, reason, locale = 'pt-BR') {
@@ -27,17 +23,6 @@ export function createBlockedPageCopy(domain, reason, locale = 'pt-BR') {
     profileStatus: profileStatusText(profileNames),
     releaseStatus: releaseStatusText(reason?.blockedUntil, locale),
   }
-}
-
-/**
- * Load managed state and render it without changing reserved layout tracks.
- * @example await initializeBlockedPage(chrome, document, location)
- */
-export async function initializeBlockedPage(chromeApi, documentRef, locationRef) {
-  const domain = blockedDomainFromSearch(locationRef.search)
-  const managedState = await chromeApi.storage.managed.get('blockedReasons')
-  const reason = findBlockedReason(domain, managedState.blockedReasons)
-  renderBlockedCopy(documentRef, createBlockedPageCopy(domain, reason))
 }
 
 /**
@@ -53,7 +38,7 @@ export function navigateBack(historyRef, locationRef) {
 }
 
 /**
- * Render stable blocked-page copy into preallocated layout slots.
+ * Render block copy into preallocated layout slots.
  * @example renderBlockedCopy(document, createBlockedPageCopy('youtube.com'))
  */
 export function renderBlockedCopy(documentRef, copy) {
